@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Big Pizza Ilha Comprida — Sistema de Gestão</title>
+<style>
+  :root{
+    --nogueira:#3A1D10;
+    --brasa:#F6B23C;
+    --brasa-fg:#2A1208;
+    --brasa-ink:#8A4E10;
+    --farinha:#FFF1D6;
+    --manjericao:#2F5A2A;
+    --vermelho:#C0392B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#2B2016}
+  button{font-family:inherit;cursor:pointer}
+  ::-webkit-scrollbar{display:none}
+  #app-shell{width:100%;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:0}
+  @media (min-width:480px){
+    body{background:#1d140d}
+    #app-shell{padding:28px 10px}
+  }
+  #phone{width:100%;max-width:430px;min-height:100vh;box-sizing:border-box;background:var(--farinha);display:flex;flex-direction:column;overflow:hidden;position:relative}
+  @media (min-width:480px){
+    #phone{min-height:844px;height:844px;border-radius:28px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+  }
+  .scrollarea{overflow-y:auto}
+  .btn-reset{border:none;background:none}
+</style>
+</head>
+<body>
+<div id="app-shell"><div id="phone"></div></div>
+
+<script>
+/* ===================== DADOS ===================== */
+const FOTO_BASE_MODELO = 'https://mauriciosant-ia-go.github.io/modelos-pizzaria/comum/fotos/';
+const FOTO_BASE_BIGPIZZA = 'https://mauriciosant-ia-go.github.io/big_pizza/comum/fotos/';
+
+const SABORES = [
+  { id: 'mussarela', nome: 'Mussarela', preco: 50, foto: FOTO_BASE_BIGPIZZA + 'mussarela-p.webp' },
+  { id: 'calabresa', nome: 'Calabresa', preco: 50, foto: FOTO_BASE_MODELO + 'calabresa-p.webp' },
+  { id: 'portuguesa', nome: 'Portuguesa', preco: 70, foto: FOTO_BASE_MODELO + 'parma-burrata-p.webp' },
+  { id: 'quatroqueijos', nome: '4 Queijos', preco: 80, foto: FOTO_BASE_MODELO + 'quatro-queijos-p.webp' },
+  { id: 'catupiry', nome: 'Frango Catupiry', preco: 70, foto: FOTO_BASE_MODELO + 'frango-catupiry-p.webp' },
+  { id: 'marguerita', nome: 'Marguerita', preco: 55, foto: FOTO_BASE_MODELO + 'margherita-p.webp' }
+];
+
+const INGREDIENTE_GRUPOS = [
+  { nome: 'Queijos', itens: ['Mussarela', 'Catupiry', 'Provolone', 'Parmesão'] },
+  { nome: 'Carnes', itens: ['Calabresa', 'Frango', 'Bacon', 'Presunto', 'Lombo'] },
+  { nome: 'Vegetais', itens: ['Cebola', 'Azeitona', 'Tomate', 'Palmito', 'Brócolis'] }
+];
+
+const BEBIDAS = [
+  { id: 'agua', nome: 'Água mineral 500ml', preco: 5, alcoolica: false },
+  { id: 'aguagas', nome: 'Água com gás 500ml', preco: 6, alcoolica: false },
+  { id: 'refrilata', nome: 'Refrigerante lata', preco: 10, alcoolica: false },
+  { id: 'suco', nome: 'Suco Del Valle lata', preco: 10, alcoolica: false },
+  { id: 'cerveja', nome: 'Cerveja long neck', preco: 12, alcoolica: true }
+];
+
+const MASSAS = ['Tradicional', 'Fina', 'Integral'];
+const BORDAS = ['Sem borda', 'Pãozinho recheado', 'Vulcão', 'Recheada (Catupiry)'];
+const OBSERVACOES = ['Sem cebola', 'Sem azeitona', 'Bem passada', 'Cortar em 8'];
+const FORMAS_PAGAMENTO = [
+  { id: 'dinheiro', nome: 'Dinheiro' },
+  { id: 'cartao', nome: 'Cartão' },
+  { id: 'pix', nome: 'Pix' }
+];
+const EXEMPLOS_FISCAIS = [
+  { nome: 'Pizza Marguerita', preparado: 'Sim', alcoolica: 'Não', aliquota: '6,30%' },
+  { nome: 'Refrigerante lata', preparado: 'Não', alcoolica: 'Não', aliquota: '10,50%' },
+  { nome: 'Cerveja long neck', preparado: 'Não', alcoolica: 'Sim', aliquota: '10,50%' }
+];
+
+const ACCENT = 'var(--brasa)';
+const ACCENT_FG = 'var(--brasa-fg)';
+const ACCENT_INK = 'var(--brasa-ink)';
+
+function brl(n){ return n.toFixed(2).replace('.', ','); }
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+/* ===================== ESTADO ===================== */
+let state = {
+  view: 'garcom',
+  tab: 'fixos',
+  sabor1: null,
+  sabor2: null,
+  meio: false,
+  massa: 'Tradicional',
+  borda: 'Sem borda',
+  obs: [],
+  ingredientes: [],
+  bebidaSel: null,
+  cart: [],
+  orders: [],
+  orderSeq: 1,
+  gorjetaAtiva: false,
+  formaPagamento: null,
+  contaFechada: false,
+  totalFechado: 0
+};
+
+function setState(patch){
+  Object.assign(state, patch);
+  render();
+}
+
+/* ===================== LÓGICA ===================== */
+function currentPrice(){
+  const s = state;
+  if (s.tab === 'bebidas'){
+    const b = BEBIDAS.find(x => x.id === s.bebidaSel);
+    return b ? b.preco : 0;
+  }
+  if (s.tab === 'fixos'){
+    const s1 = SABORES.find(x => x.id === s.sabor1);
+    const s2 = s.meio ? SABORES.find(x => x.id === s.sabor2) : null;
+    if (!s1) return 0;
+    return s2 ? Math.max(s1.preco, s2.preco) : s1.preco;
+  }
+  return s.ingredientes.length ? 38 + s.ingredientes.length * 3 : 0;
+}
+
+function addToCart(){
+  const s = state;
+  const preco = currentPrice();
+  if (!preco) return;
+  let novo;
+  if (s.tab === 'bebidas'){
+    const b = BEBIDAS.find(x => x.id === s.bebidaSel);
+    novo = { label: b.nome, preco: b.preco, enviado: false };
+  } else {
+    let label;
+    if (s.tab === 'fixos'){
+      const s1 = SABORES.find(x => x.id === s.sabor1);
+      const s2 = s.meio ? SABORES.find(x => x.id === s.sabor2) : null;
+      label = s2 ? `${s1.nome} / ${s2.nome}` : s1.nome;
+    } else {
+      label = 'Monte a sua (' + s.ingredientes.join(', ') + ')';
+    }
+    novo = { label, preco, massa: s.massa, borda: s.borda, obs: s.obs.slice(), enviado: false };
+  }
+  setState({
+    cart: [...s.cart, novo],
+    sabor1: null, sabor2: null, meio: false,
+    massa: 'Tradicional', borda: 'Sem borda', obs: [], ingredientes: [], bebidaSel: null
+  });
+}
+
+function sendToKitchen(){
+  const s = state;
+  const naoEnviados = s.cart.filter(i => !i.enviado);
+  if (!naoEnviados.length) return;
+  const novaOrdem = {
+    id: s.orderSeq,
+    mesa: 'Mesa 7',
+    itens: naoEnviados.map(i => i.label),
+    status: 'pendente',
+    notificado: true
+  };
+  const cartAtualizado = s.cart.map(i => (i.enviado ? i : { ...i, enviado: true }));
+  setState({ orders: [novaOrdem, ...s.orders], cart: cartAtualizado, orderSeq: s.orderSeq + 1 });
+}
+
+function marcarPronto(id){
+  setState({ orders: state.orders.map(o => (o.id === id ? { ...o, status: 'pronto', notificado: false } : o)) });
+}
+
+function ackAlert(){
+  setState({ orders: state.orders.map(o => (o.status === 'pronto' ? { ...o, notificado: true } : o)) });
+}
+
+function fecharConta(){
+  const s = state;
+  if (!s.formaPagamento || !s.cart.length) return;
+  const subtotal = s.cart.reduce((t, i) => t + i.preco, 0);
+  const total = subtotal + (s.gorjetaAtiva ? subtotal * 0.1 : 0);
+  setState({ contaFechada: true, totalFechado: total, cart: [], orders: [] });
+}
+
+function novaComanda(){
+  setState({ contaFechada: false, gorjetaAtiva: false, formaPagamento: null, totalFechado: 0 });
+}
+
+/* ===================== RENDER ===================== */
+function chipStyle(active){
+  return active
+    ? `border:1.5px solid ${ACCENT};background:${ACCENT};color:${ACCENT_FG}`
+    : `border:1.5px solid #EAE0D2;background:#FFF;color:#3A1D10`;
+}
+
+function render(){
+  const s = state;
+  const isFixos = s.tab === 'fixos';
+  const isMonte = s.tab === 'monte';
+  const isBebidas = s.tab === 'bebidas';
+  const cartTotal = s.cart.reduce((t, i) => t + i.preco, 0);
+  const temAlertaPronto = s.orders.some(o => o.status === 'pronto' && !o.notificado);
+
+  const viewBtn = (id, label, view) => {
+    const active = s.view === view;
+    return `<button data-act="setview" data-view="${view}" style="flex:1;padding:7px 2px;border-radius:8px;border:none;background:${active ? ACCENT : 'transparent'};color:${active ? ACCENT_FG : '#FFF'};font-size:9.5px;font-weight:700">${label}</button>`;
+  };
+
+  let html = `
+    <div style="flex:0 0 auto;padding:10px 14px 4px;background:var(--nogueira);display:flex;align-items:center;gap:8px">
+      <img src="${FOTO_BASE_BIGPIZZA}logo-topo.webp" style="width:26px;height:26px;object-fit:contain;border-radius:6px;background:#FFF" alt="Logo Big Pizza Ilha Comprida">
+      <div style="color:#FFF;font-size:12px;font-weight:800;letter-spacing:.02em">BIG PIZZA ILHA COMPRIDA</div>
+    </div>
+    <div style="flex:0 0 auto;padding:8px 10px 6px;background:var(--nogueira);display:flex;align-items:center;gap:5px">
+      ${viewBtn('garcom', '👤 Garçom', 'garcom')}
+      ${viewBtn('pizzaiolo', '👨‍🍳 Cozinha', 'pizzaiolo')}
+      ${viewBtn('caixa', '💰 Caixa', 'caixa')}
+      ${viewBtn('gestor', '📊 Gestor', 'gestor')}
+    </div>
+  `;
+
+  if (s.view === 'garcom'){
+    html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
+      <div style="flex:0 0 auto;padding:16px 20px 12px;background:${ACCENT};display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:10px">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M15 18l-6-6 6-6" stroke="${ACCENT_FG}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          <div>
+            <div style="color:${ACCENT_FG};font-size:11px;font-weight:600;letter-spacing:.04em;opacity:.85">MESA</div>
+            <div style="color:${ACCENT_FG};font-size:22px;font-weight:800;line-height:1.1">Mesa 7</div>
+          </div>
+        </div>
+        <button style="background:rgba(0,0,0,.14);border:none;border-radius:20px;padding:8px 14px;color:${ACCENT_FG};font-size:13px;font-weight:600">Trocar mesa</button>
+      </div>`;
+
+    if (temAlertaPronto){
+      html += `<button data-act="ackalert" style="flex:0 0 auto;margin:10px 20px 0;padding:12px 14px;border:none;border-radius:12px;background:var(--manjericao);color:#FFF;font-size:13px;font-weight:700;text-align:left">🔔 Pedido da Mesa 7 está pronto! Toque para confirmar retirada.</button>`;
+    }
+
+    html += `<div style="flex:0 0 auto;display:flex;gap:6px;padding:14px 20px 10px;background:var(--farinha)">
+      <button data-act="tab" data-tab="fixos" style="flex:1;padding:9px 0;border-radius:11px;border:2px solid ${ACCENT};background:${isFixos ? ACCENT : '#FFF'};color:${isFixos ? ACCENT_FG : ACCENT_INK};font-size:12px;font-weight:700">Sabores fixos</button>
+      <button data-act="tab" data-tab="monte" style="flex:1;padding:9px 0;border-radius:11px;border:2px solid ${ACCENT};background:${isMonte ? ACCENT : '#FFF'};color:${isMonte ? ACCENT_FG : ACCENT_INK};font-size:12px;font-weight:700">Monte a sua</button>
+      <button data-act="tab" data-tab="bebidas" style="flex:1;padding:9px 0;border-radius:11px;border:2px solid ${ACCENT};background:${isBebidas ? ACCENT : '#FFF'};color:${isBebidas ? ACCENT_FG : ACCENT_INK};font-size:12px;font-weight:700">Bebidas</button>
+    </div>
+    <div class="scrollarea" style="flex:1 1 auto;padding:4px 20px 16px;display:flex;flex-direction:column;gap:18px">`;
+
+    if (isFixos){
+      html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Sabor 1</div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">`;
+      SABORES.forEach(it => {
+        const border = s.sabor1 === it.id ? `2.5px solid ${ACCENT}` : '1.5px solid #EAE0D2';
+        html += `<button data-act="sabor1" data-id="${it.id}" style="text-align:left;padding:0;border-radius:14px;border:${border};background:#FFF;overflow:hidden">
+          <img src="${it.foto}" alt="${esc(it.nome)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#EFE3D0">
+          <div style="padding:8px 10px">
+            <div style="font-size:13px;font-weight:700;color:#2B2016">${esc(it.nome)}</div>
+            <div style="font-size:12px;color:#6B5842">R$ ${brl(it.preco)}</div>
+          </div>
+        </button>`;
+      });
+      html += `</div></div>
+      <button data-act="togglemeio" style="align-self:flex-start;padding:9px 16px;border-radius:20px;border:2px dashed ${ACCENT};background:none;color:${ACCENT_INK};font-size:13px;font-weight:700">${s.meio ? '− Remover meio a meio' : '+ Meio a meio'}</button>`;
+
+      if (s.meio){
+        html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Sabor 2 (meio a meio)</div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">`;
+        SABORES.filter(it => it.id !== s.sabor1).forEach(it => {
+          const border = s.sabor2 === it.id ? `2.5px solid ${ACCENT}` : '1.5px solid #EAE0D2';
+          html += `<button data-act="sabor2" data-id="${it.id}" style="text-align:left;padding:0;border-radius:14px;border:${border};background:#FFF;overflow:hidden">
+            <img src="${it.foto}" alt="${esc(it.nome)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#EFE3D0">
+            <div style="padding:8px 10px"><div style="font-size:13px;font-weight:700;color:#2B2016">${esc(it.nome)}</div></div>
+          </button>`;
+        });
+        html += `</div></div>`;
+      }
+    }
+
+    if (isMonte){
+      INGREDIENTE_GRUPOS.forEach(g => {
+        html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">${esc(g.nome)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">`;
+        g.itens.forEach(i => {
+          const active = s.ingredientes.includes(i);
+          html += `<button data-act="ingrediente" data-id="${esc(i)}" style="padding:9px 14px;border-radius:18px;${chipStyle(active)};font-size:13px;font-weight:600">${esc(i)}</button>`;
+        });
+        html += `</div></div>`;
+      });
+    }
+
+    if (isBebidas){
+      html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Bebidas</div>
+        <div style="display:flex;flex-direction:column;gap:8px">`;
+      BEBIDAS.forEach(it => {
+        const active = s.bebidaSel === it.id;
+        html += `<button data-act="bebida" data-id="${it.id}" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;${chipStyle(active)}">
+          <span style="font-size:13px;font-weight:700">${esc(it.nome)}</span>
+          <span style="font-size:12px;font-weight:700">R$ ${brl(it.preco)}</span>
+        </button>`;
+      });
+      html += `</div></div>`;
+    }
+
+    if (isFixos || isMonte){
+      html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Massa</div><div style="display:flex;gap:8px">`;
+      MASSAS.forEach(m => {
+        html += `<button data-act="massa" data-id="${esc(m)}" style="flex:1;padding:9px 0;border-radius:12px;${chipStyle(s.massa === m)};font-size:12px;font-weight:700">${esc(m)}</button>`;
+      });
+      html += `</div></div>
+      <div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Borda</div><div style="display:flex;flex-wrap:wrap;gap:8px">`;
+      BORDAS.forEach(b => {
+        html += `<button data-act="borda" data-id="${esc(b)}" style="padding:9px 14px;border-radius:18px;${chipStyle(s.borda === b)};font-size:12px;font-weight:700">${esc(b)}</button>`;
+      });
+      html += `</div></div>
+      <div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Observações</div><div style="display:flex;flex-wrap:wrap;gap:8px">`;
+      OBSERVACOES.forEach(o => {
+        const active = s.obs.includes(o);
+        html += `<button data-act="obs" data-id="${esc(o)}" style="padding:9px 14px;border-radius:18px;${chipStyle(active)};font-size:12px;font-weight:600">${esc(o)}</button>`;
+      });
+      html += `</div></div>`;
+    }
+
+    html += `<button data-act="addcart" style="margin-top:4px;padding:14px 0;border:none;border-radius:14px;background:var(--nogueira);color:#FFF;font-size:15px;font-weight:800">Adicionar à comanda · R$ ${brl(currentPrice())}</button>
+    </div>
+    <div style="flex:0 0 auto;padding:14px 20px;background:var(--nogueira);display:flex;align-items:center;justify-content:space-between;box-shadow:0 -4px 16px rgba(0,0,0,.15)">
+      <div>
+        <div style="color:#C9B9A4;font-size:11px;font-weight:600">COMANDA MESA 7 · ${s.cart.length} itens</div>
+        <div style="color:#FFF;font-size:18px;font-weight:800">R$ ${brl(cartTotal)}</div>
+      </div>
+      <button data-act="sendkitchen" style="background:${ACCENT};border:none;border-radius:12px;padding:12px 18px;color:${ACCENT_FG};font-size:13px;font-weight:800">Enviar p/ cozinha</button>
+    </div>
+    </div>`;
+  }
+
+  if (s.view === 'pizzaiolo'){
+    html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
+      <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
+        <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">COZINHA</div>
+        <div style="color:#FFF;font-size:20px;font-weight:800">Fila de pedidos</div>
+      </div>
+      <div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:10px">`;
+    if (!s.orders.length){
+      html += `<div style="color:#A68B6E;font-size:13px;text-align:center;padding:30px 0">Nenhum pedido na fila</div>`;
+    }
+    s.orders.forEach(o => {
+      const pronto = o.status === 'pronto';
+      html += `<div style="padding:14px;border-radius:14px;background:#FFF;border:1.5px solid #EAE0D2">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <div style="font-size:14px;font-weight:800;color:#2B2016">${esc(o.mesa)} · #${o.id}</div>
+          <div style="font-size:11px;font-weight:700;color:${pronto ? 'var(--manjericao)' : 'var(--vermelho)'}">${pronto ? '✓ PRONTO' : 'PENDENTE'}</div>
+        </div>
+        <div style="font-size:12px;color:#5B4636;line-height:1.6;margin-bottom:10px">${esc(o.itens.join(' · '))}</div>
+        <button data-act="marcarpronto" data-id="${o.id}" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${pronto ? '#E8F0E2' : 'var(--manjericao)'};color:${pronto ? 'var(--manjericao)' : '#FFF'};font-size:12px;font-weight:800">${pronto ? '✓ Pronto' : 'Marcar pronto ✓'}</button>
+      </div>`;
+    });
+    html += `</div></div>`;
+  }
+
+  if (s.view === 'caixa'){
+    html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
+      <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
+        <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">CAIXA</div>
+        <div style="color:#FFF;font-size:20px;font-weight:800">Fechar conta · Mesa 7</div>
+      </div>`;
+    if (s.contaFechada){
+      const label = s.formaPagamento === 'dinheiro' ? 'Dinheiro' : s.formaPagamento === 'cartao' ? 'Cartão' : s.formaPagamento === 'pix' ? 'Pix' : '—';
+      html += `<div style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px">
+        <div style="font-size:40px">✅</div>
+        <div style="font-size:16px;font-weight:800;color:#2B2016">Conta fechada</div>
+        <div style="font-size:12px;color:#6B5842;text-align:center">Pagamento: ${label} · Total: R$ ${brl(s.totalFechado)}</div>
+        <button data-act="novacomanda" style="padding:12px 24px;border:none;border-radius:12px;background:${ACCENT};color:${ACCENT_FG};font-size:13px;font-weight:800">Abrir nova comanda</button>
+      </div>`;
+    } else {
+      html += `<div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:14px">`;
+      if (!s.cart.length){
+        html += `<div style="color:#A68B6E;font-size:13px;text-align:center;padding:30px 0">Comanda da Mesa 7 está vazia</div>`;
+      } else {
+        const subtotal = cartTotal;
+        const totalComGorjeta = subtotal + (s.gorjetaAtiva ? subtotal * 0.1 : 0);
+        html += `<div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Itens da comanda</div>
+          <div style="display:flex;flex-direction:column;gap:6px">`;
+        s.cart.forEach(item => {
+          html += `<div style="display:flex;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
+            <span style="font-size:12px;color:#2B2016;font-weight:600">${esc(item.label)}</span>
+            <span style="font-size:12px;color:#6B5842;font-weight:700">R$ ${brl(item.preco)}</span>
+          </div>`;
+        });
+        html += `</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#F3E9D8;border-radius:10px">
+          <span style="font-size:12px;font-weight:700;color:#5B4636">Subtotal</span>
+          <span style="font-size:13px;font-weight:800;color:#2B2016">R$ ${brl(subtotal)}</span>
+        </div>
+        <button data-act="togglegorjeta" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;${chipStyle(s.gorjetaAtiva)}">
+          <span style="font-size:13px;font-weight:700">Gorjeta (10%, lançada à parte)</span>
+          <span style="font-size:13px;font-weight:800">${s.gorjetaAtiva ? '✓ incluída' : 'adicionar'}</span>
+        </button>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;background:#2B2016;border-radius:12px">
+          <span style="font-size:13px;font-weight:700;color:#C9B9A4">Total a cobrar</span>
+          <span style="font-size:18px;font-weight:800;color:#FFF">R$ ${brl(totalComGorjeta)}</span>
+        </div>
+        <div><div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Forma de pagamento</div>
+          <div style="display:flex;gap:8px">`;
+        FORMAS_PAGAMENTO.forEach(f => {
+          html += `<button data-act="pagamento" data-id="${f.id}" style="flex:1;padding:10px 0;border-radius:12px;${chipStyle(s.formaPagamento === f.id)};font-size:12px;font-weight:700">${esc(f.nome)}</button>`;
+        });
+        html += `</div></div>
+        <button data-act="fecharconta" style="padding:14px 0;border:none;border-radius:14px;background:${ACCENT};color:${ACCENT_FG};font-size:15px;font-weight:800;opacity:${(s.formaPagamento && s.cart.length) ? '1' : '.45'}">Fechar conta</button>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+
+  if (s.view === 'gestor'){
+    const pendentes = s.orders.filter(o => o.status === 'pendente').length;
+    const prontos = s.orders.filter(o => o.status === 'pronto').length;
+    html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
+      <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
+        <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">GESTOR</div>
+        <div style="color:#FFF;font-size:20px;font-weight:800">Painel do dia</div>
+      </div>
+      <div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:16px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">VENDIDO HOJE</div>
+            <div style="font-size:18px;font-weight:800;color:#2B2016">R$ ${brl(cartTotal)}</div>
+          </div>
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">ITENS VENDIDOS</div>
+            <div style="font-size:18px;font-weight:800;color:#2B2016">${s.cart.length}</div>
+          </div>
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">NA FILA</div>
+            <div style="font-size:18px;font-weight:800;color:var(--vermelho)">${pendentes}</div>
+          </div>
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">PRONTOS</div>
+            <div style="font-size:18px;font-weight:800;color:var(--manjericao)">${prontos}</div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Pedidos de hoje</div>`;
+    if (!s.orders.length){
+      html += `<div style="color:#A68B6E;font-size:12px;text-align:center;padding:16px 0">Nenhum pedido ainda</div>`;
+    }
+    html += `<div style="display:flex;flex-direction:column;gap:6px">`;
+    s.orders.forEach(o => {
+      const pronto = o.status === 'pronto';
+      html += `<div style="display:flex;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
+        <span style="font-size:12px;color:#2B2016;font-weight:600">${esc(o.mesa)} · #${o.id}</span>
+        <span style="font-size:11px;font-weight:700;color:${pronto ? 'var(--manjericao)' : 'var(--vermelho)'}">${pronto ? '✓ Pronto' : 'Pendente'}</span>
+      </div>`;
+    });
+    html += `</div></div>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Modelo fiscal 2027 (CBS+IBS)</div>
+          <div style="display:flex;flex-direction:column;gap:6px">`;
+    EXEMPLOS_FISCAIS.forEach(item => {
+      html += `<div style="padding:10px 12px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+          <span style="font-size:12px;font-weight:700;color:#2B2016">${esc(item.nome)}</span>
+          <span style="font-size:12px;font-weight:800;color:${ACCENT_INK}">${item.aliquota}</span>
+        </div>
+        <div style="font-size:10px;color:#6B5842">preparadoNaCasa: ${item.preparado} · bebidaAlcoolica: ${item.alcoolica}</div>
+      </div>`;
+    });
+    html += `</div>
+          <div style="font-size:10px;color:#A68B6E;margin-top:6px">Esses dois campos por produto definem a alíquota automaticamente (modelo fiscal 2027)</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  document.getElementById('phone').innerHTML = html;
+}
+
+/* ===================== EVENTOS (delegação) ===================== */
+document.getElementById('app-shell').addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.getAttribute('data-act');
+  const id = el.getAttribute('data-id');
+  const s = state;
+  switch(act){
+    case 'setview': setState({ view: el.getAttribute('data-view') }); break;
+    case 'tab': setState({ tab: el.getAttribute('data-tab') }); break;
+    case 'ackalert': ackAlert(); break;
+    case 'sabor1': setState({ sabor1: id, sabor2: s.sabor2 === id ? null : s.sabor2 }); break;
+    case 'sabor2': setState({ sabor2: id }); break;
+    case 'togglemeio': setState({ meio: !s.meio, sabor2: s.meio ? null : s.sabor2 }); break;
+    case 'ingrediente': setState({ ingredientes: s.ingredientes.includes(id) ? s.ingredientes.filter(x => x !== id) : [...s.ingredientes, id] }); break;
+    case 'bebida': setState({ bebidaSel: id }); break;
+    case 'massa': setState({ massa: id }); break;
+    case 'borda': setState({ borda: id }); break;
+    case 'obs': setState({ obs: s.obs.includes(id) ? s.obs.filter(x => x !== id) : [...s.obs, id] }); break;
+    case 'addcart': addToCart(); break;
+    case 'sendkitchen': sendToKitchen(); break;
+    case 'marcarpronto': marcarPronto(Number(id)); break;
+    case 'togglegorjeta': setState({ gorjetaAtiva: !s.gorjetaAtiva }); break;
+    case 'pagamento': setState({ formaPagamento: id }); break;
+    case 'fecharconta': fecharConta(); break;
+    case 'novacomanda': novaComanda(); break;
+  }
+});
+
+render();
+</script>
+</body>
+</html>
