@@ -139,14 +139,14 @@ function seedPedidosExemplo(){
   const p1 = monta(201, 'pago', 6, [
     { q: 1, nome: 'Calabresa', info: 'Grande, sem borda', grupo: 'Pizzas', valor: 50 },
     { q: 1, nome: 'Refrigerante lata', info: '', grupo: 'Bebidas', valor: 10 }
-  ], { nome: 'Fernanda', retirada: false, end: 'Rua das Garças, 120, Balneário Adriana', online: false, pag: 'Pix na entrega' });
+  ], { nome: 'Fernanda', retirada: false, end: 'Rua das Garças, 120, Balneário Adriana', online: false, pag: 'Pix na entrega', origem: 'Instagram' });
   const p2 = monta(202, 'preparo', 14, [
     { q: 1, nome: 'Meia Portuguesa, meia 4 Queijos', info: 'Grande, borda de catupiry', grupo: 'Pizzas', valor: 75 }
-  ], { nome: 'Roberto', retirada: false, end: 'Av. São Paulo, 500, Centro', online: true, pag: 'Pix pelo site' });
+  ], { nome: 'Roberto', retirada: false, end: 'Av. São Paulo, 500, Centro', online: true, pag: 'Pix pelo site', origem: 'Google', motoboy: 'Carlinhos' });
   const p3 = monta(203, 'saiu', 28, [
     { q: 2, nome: 'Marguerita', info: 'Grande', grupo: 'Pizzas', valor: 55 },
     { q: 1, nome: 'Água mineral 500ml', info: '', grupo: 'Bebidas', valor: 5 }
-  ], { nome: 'Juliana', retirada: true, end: '', online: false, pag: 'Cartão na retirada' });
+  ], { nome: 'Juliana', retirada: true, end: '', online: false, pag: 'Cartão na retirada', origem: 'Direto' });
   Loja.gravar([...l, p1, p2, p3]);
 }
 seedPedidosExemplo();
@@ -159,13 +159,18 @@ function corStatusOnline(o){
 }
 function origemOnline(o){ return o.retirada ? 'Retirada no balcão' : `Entrega: ${o.end}`; }
 function cardPedidoOnline(o, acao){
+  const motoboyLinha = !o.retirada ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:${acao ? '10px' : '0'}">
+      <span style="font-size:11px;color:#6B5842">🛵 ${o.motoboy ? esc(o.motoboy) : 'sem motoboy definido'}</span>
+      <button data-act="lojamotoboy" data-id="${o.num}" style="border:none;background:none;color:${ACCENT_INK};font-size:11px;font-weight:800;padding:2px 4px">${o.motoboy ? 'Trocar' : 'Definir'}</button>
+    </div>` : '';
   return `<div style="padding:14px;border-radius:14px;background:#FFF;border:1.5px solid #EAE0D2">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px">
       <div style="font-size:14px;font-weight:800;color:#2B2016">🌐 Pedido nº ${o.num}${o.nome ? ' · ' + esc(o.nome) : ''}</div>
       <div style="font-size:11px;font-weight:700;color:${corStatusOnline(o)};white-space:nowrap">${esc(Loja.nomeStatus(o)).toUpperCase()}</div>
     </div>
     <div style="font-size:12px;color:#5B4636;line-height:1.6;margin-bottom:6px">${o.itens.map(i => `${i.q}x ${esc(i.nome)}`).join(' · ')}</div>
-    <div style="font-size:11px;color:#A68B6E;margin-bottom:${acao ? '10px' : '0'}">${esc(origemOnline(o))} · R$ ${brl(o.total)}${o.online ? ' · pago pelo site' : ''}</div>
+    <div style="font-size:11px;color:#A68B6E;margin-bottom:6px">${esc(origemOnline(o))} · R$ ${brl(o.total)}${o.online ? ' · pago pelo site' : ''}${o.origem ? ' · veio de: ' + esc(o.origem) : ''}</div>
+    ${motoboyLinha}
     ${acao || ''}
   </div>`;
 }
@@ -568,7 +573,7 @@ function render(){
     }
     pedOnlineGestor.forEach(o => {
       html += `<div style="display:flex;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
-        <span style="font-size:12px;color:#2B2016;font-weight:600">Nº ${o.num}${o.nome ? ' · ' + esc(o.nome) : ''}</span>
+        <span style="font-size:12px;color:#2B2016;font-weight:600">Nº ${o.num}${o.nome ? ' · ' + esc(o.nome) : ''}${o.origem ? ' · ' + esc(o.origem) : ''}</span>
         <span style="font-size:11px;font-weight:700;color:${corStatusOnline(o)}">${esc(Loja.nomeStatus(o))}</span>
       </div>`;
     });
@@ -636,6 +641,12 @@ document.getElementById('app-shell').addEventListener('click', (ev) => {
     case 'fecharconta': fecharConta(); break;
     case 'novacomanda': novaComanda(); break;
     case 'lojaavancar': Loja.mudar(Number(id), el.getAttribute('data-para')); render(); break;
+    case 'lojamotoboy': {
+      const atual = Loja.achar(Number(id));
+      const nome = prompt('Nome do motoboy para este pedido:', (atual && atual.motoboy) || '');
+      if (nome !== null) { Loja.editar(Number(id), (o) => { o.motoboy = nome.trim(); }); render(); }
+      break;
+    }
   }
 });
 
