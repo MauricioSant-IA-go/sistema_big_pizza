@@ -434,9 +434,9 @@ function render(){
       pedOnlineCozinha.forEach(o => {
         let botao = '';
         if (o.status === 'pagar') botao = `<div style="width:100%;padding:10px 0;border-radius:10px;background:#F3E9D8;color:#A68B6E;font-size:12px;font-weight:700;text-align:center">Aguardando pagamento</div>`;
-        else if (o.status === 'pago') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="preparo" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:var(--manjericao);color:#FFF;font-size:12px;font-weight:800">Começar a preparar</button>`;
-        else if (o.status === 'preparo') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="saiu" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">${o.retirada ? 'Pronto para retirar' : 'Saiu para entrega'}</button>`;
-        else if (o.status === 'saiu') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="entregue" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:#E8F0E2;color:var(--manjericao);font-size:12px;font-weight:800">✓ ${o.retirada ? 'Retirado' : 'Entregue'}</button>`;
+        else if (o.status === 'pago') botao = `<button data-act="lojaavancar" data-id="${o.num}" data-para="preparo" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:var(--manjericao);color:#FFF;font-size:12px;font-weight:800">Começar a preparar</button>`;
+        else if (o.status === 'preparo') botao = `<button data-act="lojaavancar" data-id="${o.num}" data-para="saiu" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">${o.retirada ? 'Pronto para retirar' : 'Saiu para entrega'}</button>`;
+        else if (o.status === 'saiu') botao = `<button data-act="lojaavancar" data-id="${o.num}" data-para="entregue" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:#E8F0E2;color:var(--manjericao);font-size:12px;font-weight:800">✓ ${o.retirada ? 'Retirado' : 'Entregue'}</button>`;
         html += cardPedidoOnline(o, botao);
       });
       html += `<div style="height:2px;border-top:1px dashed #EAE0D2;margin:4px 0"></div>`;
@@ -469,7 +469,7 @@ function render(){
       html += `<div style="flex:0 0 auto;padding:12px 20px 0;display:flex;flex-direction:column;gap:8px">
         <div style="font-size:12px;font-weight:800;color:#5B4636">🌐 Pedidos pelo site (${pedOnlineCaixa.length})</div>`;
       pedOnlineCaixa.forEach(o => {
-        const botao = o.status === 'pagar' ? `<button data-act="lojaavancar" data-num="${o.num}" data-para="pago" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">Confirmar pagamento</button>` : '';
+        const botao = o.status === 'pagar' ? `<button data-act="lojaavancar" data-id="${o.num}" data-para="pago" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">Confirmar pagamento</button>` : '';
         html += cardPedidoOnline(o, botao);
       });
       html += `</div>`;
