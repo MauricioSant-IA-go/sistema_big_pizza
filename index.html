@@ -58,6 +58,12 @@
 <body>
 <div id="app-shell"><div id="phone"></div></div>
 
+<!-- Mesma "Loja" (comum/loja.js) usada pelo cardápio digital do site (big_pizza/roda).
+     Os pedidos feitos pelo cliente no site caem aqui porque os dois ficam no mesmo
+     domínio (github.io) e usam a mesma chave do localStorage — funciona no mesmo
+     navegador/aparelho. Entre aparelhos diferentes (cliente no celular dele, equipe
+     em outro aparelho) isso exige um servidor, que o site ainda não tem. -->
+<script src="https://mauriciosant-ia-go.github.io/modelos-pizzaria/comum/loja.js"></script>
 <script>
 /* ===================== DADOS ===================== */
 const FOTO_BASE_MODELO = 'https://mauriciosant-ia-go.github.io/modelos-pizzaria/comum/fotos/';
@@ -106,6 +112,63 @@ const ACCENT_INK = 'var(--brasa-ink)';
 
 function brl(n){ return n.toFixed(2).replace('.', ','); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+/* ===================== INTEGRAÇÃO COM O CARDÁPIO DO SITE (Loja) ===================== */
+// Mesma chave do site real (config.js do big_pizza/roda tem nome:"Big Pizza").
+if (window.Loja) Loja.abre('Big Pizza');
+
+function seedPedidosExemplo(){
+  if (!window.Loja) return;
+  const l = Loja.ler();
+  if (l.some(o => o.exemplo)) return; // já semeado antes, não duplica
+  const agora = Date.now();
+  const monta = (num, status, minsAtras, itens, extra) => {
+    const criado = agora - minsAtras * 60000;
+    const hist = { pagar: criado };
+    if (status !== 'pagar') hist.pago = criado + 30000;
+    if (['preparo','saiu','entregue'].includes(status)) hist.preparo = criado + 180000;
+    if (['saiu','entregue'].includes(status)) hist.saiu = criado + 900000;
+    if (status === 'entregue') hist.entregue = criado + 1500000;
+    const total = itens.reduce((s, i) => s + i.valor, 0);
+    return { num, criado, status, hist, exemplo: true, mesa: 0, tempo: '40 a 55 min', textoTaxa: 'R$ 8,00',
+      desconto: 0, motivo: '', selosUsados: 0, texto: '', tel: '',
+      itens, carrinho: itens.map(i => ({ q: i.q, nome: i.nome })),
+      pizzas: itens.filter(i => i.grupo !== 'Bebidas').reduce((s, i) => s + i.q, 0),
+      total, ...extra };
+  };
+  const p1 = monta(201, 'pago', 6, [
+    { q: 1, nome: 'Calabresa', info: 'Grande, sem borda', grupo: 'Pizzas', valor: 50 },
+    { q: 1, nome: 'Refrigerante lata', info: '', grupo: 'Bebidas', valor: 10 }
+  ], { nome: 'Fernanda', retirada: false, end: 'Rua das Garças, 120, Balneário Adriana', online: false, pag: 'Pix na entrega' });
+  const p2 = monta(202, 'preparo', 14, [
+    { q: 1, nome: 'Meia Portuguesa, meia 4 Queijos', info: 'Grande, borda de catupiry', grupo: 'Pizzas', valor: 75 }
+  ], { nome: 'Roberto', retirada: false, end: 'Av. São Paulo, 500, Centro', online: true, pag: 'Pix pelo site' });
+  const p3 = monta(203, 'saiu', 28, [
+    { q: 2, nome: 'Marguerita', info: 'Grande', grupo: 'Pizzas', valor: 55 },
+    { q: 1, nome: 'Água mineral 500ml', info: '', grupo: 'Bebidas', valor: 5 }
+  ], { nome: 'Juliana', retirada: true, end: '', online: false, pag: 'Cartão na retirada' });
+  Loja.gravar([...l, p1, p2, p3]);
+}
+seedPedidosExemplo();
+
+function pedidosOnline(){
+  return window.Loja ? Loja.ler().filter(o => Loja.aberto(o)).sort((a, b) => a.criado - b.criado) : [];
+}
+function corStatusOnline(o){
+  return o.status === 'saiu' ? 'var(--manjericao)' : o.status === 'preparo' ? ACCENT_INK : 'var(--vermelho)';
+}
+function origemOnline(o){ return o.retirada ? 'Retirada no balcão' : `Entrega: ${o.end}`; }
+function cardPedidoOnline(o, acao){
+  return `<div style="padding:14px;border-radius:14px;background:#FFF;border:1.5px solid #EAE0D2">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px">
+      <div style="font-size:14px;font-weight:800;color:#2B2016">🌐 Pedido nº ${o.num}${o.nome ? ' · ' + esc(o.nome) : ''}</div>
+      <div style="font-size:11px;font-weight:700;color:${corStatusOnline(o)};white-space:nowrap">${esc(Loja.nomeStatus(o)).toUpperCase()}</div>
+    </div>
+    <div style="font-size:12px;color:#5B4636;line-height:1.6;margin-bottom:6px">${o.itens.map(i => `${i.q}x ${esc(i.nome)}`).join(' · ')}</div>
+    <div style="font-size:11px;color:#A68B6E;margin-bottom:${acao ? '10px' : '0'}">${esc(origemOnline(o))} · R$ ${brl(o.total)}${o.online ? ' · pago pelo site' : ''}</div>
+    ${acao || ''}
+  </div>`;
+}
 
 /* ===================== ESTADO ===================== */
 let state = {
@@ -260,6 +323,11 @@ function render(){
       html += `<button data-act="ackalert" style="flex:0 0 auto;margin:10px 20px 0;padding:12px 14px;border:none;border-radius:12px;background:var(--manjericao);color:#FFF;font-size:13px;font-weight:700;text-align:left">🔔 Pedido da Mesa 7 está pronto! Toque para confirmar retirada.</button>`;
     }
 
+    const pedOnlineGarcom = pedidosOnline();
+    if (pedOnlineGarcom.length){
+      html += `<div style="flex:0 0 auto;margin:10px 20px 0;padding:10px 14px;border-radius:12px;background:#FFF;border:1.5px dashed ${ACCENT};font-size:12px;font-weight:700;color:#5B4636">🌐 ${pedOnlineGarcom.length} pedido${pedOnlineGarcom.length > 1 ? 's' : ''} pelo site em andamento — acompanhe em Cozinha, Caixa ou Gestor</div>`;
+    }
+
     html += `<div style="flex:0 0 auto;display:flex;gap:6px;padding:14px 20px 10px;background:var(--farinha)">
       <button data-act="tab" data-tab="fixos" style="flex:1;padding:9px 0;border-radius:11px;border:2px solid ${ACCENT};background:${isFixos ? ACCENT : '#FFF'};color:${isFixos ? ACCENT_FG : ACCENT_INK};font-size:12px;font-weight:700">Sabores fixos</button>
       <button data-act="tab" data-tab="monte" style="flex:1;padding:9px 0;border-radius:11px;border:2px solid ${ACCENT};background:${isMonte ? ACCENT : '#FFF'};color:${isMonte ? ACCENT_FG : ACCENT_INK};font-size:12px;font-weight:700">Monte a sua</button>
@@ -360,6 +428,19 @@ function render(){
         <div style="color:#FFF;font-size:20px;font-weight:800">Fila de pedidos</div>
       </div>
       <div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:10px">`;
+    const pedOnlineCozinha = pedidosOnline();
+    if (pedOnlineCozinha.length){
+      html += `<div style="font-size:12px;font-weight:800;color:#5B4636">🌐 Pedidos pelo site (${pedOnlineCozinha.length})</div>`;
+      pedOnlineCozinha.forEach(o => {
+        let botao = '';
+        if (o.status === 'pagar') botao = `<div style="width:100%;padding:10px 0;border-radius:10px;background:#F3E9D8;color:#A68B6E;font-size:12px;font-weight:700;text-align:center">Aguardando pagamento</div>`;
+        else if (o.status === 'pago') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="preparo" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:var(--manjericao);color:#FFF;font-size:12px;font-weight:800">Começar a preparar</button>`;
+        else if (o.status === 'preparo') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="saiu" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">${o.retirada ? 'Pronto para retirar' : 'Saiu para entrega'}</button>`;
+        else if (o.status === 'saiu') botao = `<button data-act="lojaavancar" data-num="${o.num}" data-para="entregue" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:#E8F0E2;color:var(--manjericao);font-size:12px;font-weight:800">✓ ${o.retirada ? 'Retirado' : 'Entregue'}</button>`;
+        html += cardPedidoOnline(o, botao);
+      });
+      html += `<div style="height:2px;border-top:1px dashed #EAE0D2;margin:4px 0"></div>`;
+    }
     if (!s.orders.length){
       html += `<div style="color:#A68B6E;font-size:13px;text-align:center;padding:30px 0">Nenhum pedido na fila</div>`;
     }
@@ -383,6 +464,16 @@ function render(){
         <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">CAIXA</div>
         <div style="color:#FFF;font-size:20px;font-weight:800">Fechar conta · Mesa 7</div>
       </div>`;
+    const pedOnlineCaixa = pedidosOnline();
+    if (pedOnlineCaixa.length){
+      html += `<div style="flex:0 0 auto;padding:12px 20px 0;display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:12px;font-weight:800;color:#5B4636">🌐 Pedidos pelo site (${pedOnlineCaixa.length})</div>`;
+      pedOnlineCaixa.forEach(o => {
+        const botao = o.status === 'pagar' ? `<button data-act="lojaavancar" data-num="${o.num}" data-para="pago" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${ACCENT};color:${ACCENT_FG};font-size:12px;font-weight:800">Confirmar pagamento</button>` : '';
+        html += cardPedidoOnline(o, botao);
+      });
+      html += `</div>`;
+    }
     if (s.contaFechada){
       const label = s.formaPagamento === 'dinheiro' ? 'Dinheiro' : s.formaPagamento === 'cartao' ? 'Cartão' : s.formaPagamento === 'pix' ? 'Pix' : '—';
       html += `<div style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px">
@@ -435,6 +526,8 @@ function render(){
   if (s.view === 'gestor'){
     const pendentes = s.orders.filter(o => o.status === 'pendente').length;
     const prontos = s.orders.filter(o => o.status === 'pronto').length;
+    const pedOnlineGestor = pedidosOnline();
+    const faturamentoOnline = pedOnlineGestor.reduce((t, o) => t + o.total, 0);
     html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
       <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
         <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">GESTOR</div>
@@ -458,9 +551,30 @@ function render(){
             <div style="font-size:10px;font-weight:700;color:#A68B6E">PRONTOS</div>
             <div style="font-size:18px;font-weight:800;color:var(--manjericao)">${prontos}</div>
           </div>
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid ${ACCENT}">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">PEDIDOS PELO SITE</div>
+            <div style="font-size:18px;font-weight:800;color:#2B2016">${pedOnlineGestor.length}</div>
+          </div>
+          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid ${ACCENT}">
+            <div style="font-size:10px;font-weight:700;color:#A68B6E">FATURAMENTO DO SITE</div>
+            <div style="font-size:18px;font-weight:800;color:#2B2016">R$ ${brl(faturamentoOnline)}</div>
+          </div>
         </div>
         <div>
-          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Pedidos de hoje</div>`;
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">🌐 Pedidos pelo site</div>
+          <div style="display:flex;flex-direction:column;gap:6px">`;
+    if (!pedOnlineGestor.length){
+      html += `<div style="color:#A68B6E;font-size:12px;text-align:center;padding:12px 0">Nenhum pedido do site em andamento</div>`;
+    }
+    pedOnlineGestor.forEach(o => {
+      html += `<div style="display:flex;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
+        <span style="font-size:12px;color:#2B2016;font-weight:600">Nº ${o.num}${o.nome ? ' · ' + esc(o.nome) : ''}</span>
+        <span style="font-size:11px;font-weight:700;color:${corStatusOnline(o)}">${esc(Loja.nomeStatus(o))}</span>
+      </div>`;
+    });
+    html += `</div></div>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">Pedidos de hoje (Mesa)</div>`;
     if (!s.orders.length){
       html += `<div style="color:#A68B6E;font-size:12px;text-align:center;padding:16px 0">Nenhum pedido ainda</div>`;
     }
@@ -521,8 +635,13 @@ document.getElementById('app-shell').addEventListener('click', (ev) => {
     case 'pagamento': setState({ formaPagamento: id }); break;
     case 'fecharconta': fecharConta(); break;
     case 'novacomanda': novaComanda(); break;
+    case 'lojaavancar': Loja.mudar(Number(id), el.getAttribute('data-para')); render(); break;
   }
 });
+
+// Mantém as telas em sincronia quando um pedido muda pelo site (ou por outra
+// aba/papel aberto neste mesmo navegador): loja.js dispara "loja" sempre que grava.
+addEventListener('loja', render);
 
 render();
 </script>
