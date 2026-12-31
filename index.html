@@ -47,6 +47,17 @@
     .sabores-grid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
   }
   .stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #ticket-print{display:none}
+  @media print{
+    body *{visibility:hidden}
+    #ticket-print,#ticket-print *{visibility:visible}
+    #ticket-print{display:block!important;position:fixed;left:0;top:0;width:80mm;padding:3mm;font-family:'Courier New',monospace;font-size:12px;color:#000;background:#FFF}
+    #ticket-print h3{font-size:14px;margin:0 0 4px}
+    #ticket-print .setor{font-weight:800;margin-top:6px;border-top:1px dashed #000;padding-top:4px}
+  }
+  body.modo-cozinha #app-shell{padding:0}
+  body.modo-cozinha #phone{max-width:100%;width:100%;height:100vh;min-height:100vh;border-radius:0;box-shadow:none}
+  body.modo-cozinha .nav-papeis{display:none}
   @media (min-width:480px){
     .stats-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
   }
@@ -57,6 +68,7 @@
 </head>
 <body>
 <div id="app-shell"><div id="phone"></div></div>
+<div id="ticket-print"></div>
 
 <!-- Mesma "Loja" (comum/loja.js) usada pelo cardápio digital do site (big_pizza/roda).
      Os pedidos feitos pelo cliente no site caem aqui porque os dois ficam no mesmo
@@ -106,12 +118,126 @@ const EXEMPLOS_FISCAIS = [
   { nome: 'Cerveja long neck', preparado: 'Não', alcoolica: 'Sim', aliquota: '10,50%' }
 ];
 
+/* ===================== ESTOQUE / FICHA TÉCNICA (nativo, CMV) ===================== */
+// Quantidade consumida por pizza "Grande" inteira. Meio a meio divide a receita pela
+// metade por sabor. Fica junto do cardápio porque é o mesmo cadastro, não um módulo à parte.
+const RECEITAS = {
+  margherita: [{ ing: 'molho', qtd: 0.15 }, { ing: 'mussarela', qtd: 0.25 }],
+  marguerita: [{ ing: 'molho', qtd: 0.15 }, { ing: 'mussarela', qtd: 0.25 }],
+  mussarela: [{ ing: 'molho', qtd: 0.15 }, { ing: 'mussarela', qtd: 0.25 }],
+  calabresa: [{ ing: 'molho', qtd: 0.15 }, { ing: 'calabresa', qtd: 0.18 }, { ing: 'cebola', qtd: 0.05 }],
+  peperoni: [{ ing: 'molho', qtd: 0.15 }, { ing: 'mussarela', qtd: 0.22 }, { ing: 'peperoni', qtd: 0.15 }],
+  catupiry: [{ ing: 'frango', qtd: 0.2 }, { ing: 'catupiry', qtd: 0.15 }],
+  quatroqueijos: [{ ing: 'mussarela', qtd: 0.12 }, { ing: 'provolone', qtd: 0.1 }, { ing: 'catupiry', qtd: 0.1 }],
+  portuguesa: [{ ing: 'molho', qtd: 0.15 }, { ing: 'mussarela', qtd: 0.2 }, { ing: 'presunto', qtd: 0.1 }]
+};
+// Catálogo do estoque: unidade, mínimo de alerta e quantidade inicial. O saldo em disco
+// mora em Loja.casa().estoque — o próprio loja.js já reserva esse espaço pra isso.
+const ESTOQUE_CATALOGO = [
+  { id: 'mussarela', nome: 'Muçarela', unidade: 'kg', minimo: 2, inicial: 8 },
+  { id: 'molho', nome: 'Molho de tomate', unidade: 'kg', minimo: 1, inicial: 4 },
+  { id: 'calabresa', nome: 'Calabresa', unidade: 'kg', minimo: 1, inicial: 3 },
+  { id: 'peperoni', nome: 'Peperoni', unidade: 'kg', minimo: 1, inicial: 2 },
+  { id: 'frango', nome: 'Frango desfiado', unidade: 'kg', minimo: 1, inicial: 3 },
+  { id: 'catupiry', nome: 'Catupiry', unidade: 'kg', minimo: 1, inicial: 3 },
+  { id: 'provolone', nome: 'Provolone', unidade: 'kg', minimo: 0.5, inicial: 1.5 },
+  { id: 'presunto', nome: 'Presunto', unidade: 'kg', minimo: 0.5, inicial: 1.5 },
+  { id: 'cebola', nome: 'Cebola', unidade: 'kg', minimo: 0.5, inicial: 2 },
+  ...BEBIDAS.map(b => ({ id: 'bebida-' + b.id, nome: b.nome, unidade: 'un', minimo: 6, inicial: 24, bebida: b.id }))
+];
+
 const ACCENT = 'var(--brasa)';
 const ACCENT_FG = 'var(--brasa-fg)';
 const ACCENT_INK = 'var(--brasa-ink)';
 
 function brl(n){ return n.toFixed(2).replace('.', ','); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function estoqueDados(){
+  const c = Loja.casa();
+  if (!c.estoque){
+    const inicial = {};
+    ESTOQUE_CATALOGO.forEach(i => { inicial[i.id] = i.inicial; });
+    Loja.casa(cc => { cc.estoque = inicial; });
+    return inicial;
+  }
+  return c.estoque;
+}
+function estoqueAjustar(id, delta){
+  Loja.casa(c => { c.estoque = c.estoque || {}; c.estoque[id] = Math.max(0, Math.round(((c.estoque[id] || 0) + delta) * 1000) / 1000); });
+}
+function saboresNoItem(label){
+  label = (label || '').toLowerCase();
+  return SABORES.filter(s => label.includes(s.nome.toLowerCase()));
+}
+function baixarEstoquePorItens(itens){
+  (itens || []).forEach(item => {
+    const label = (typeof item === 'string' ? item : (item.label || item.nome || '')).toLowerCase();
+    const q = (typeof item === 'object' && item.q) || 1;
+    const bebida = BEBIDAS.find(b => label.includes(b.nome.toLowerCase()));
+    if (bebida){ estoqueAjustar('bebida-' + bebida.id, -q); return; }
+    const sabores = saboresNoItem(label);
+    if (!sabores.length) return;
+    sabores.forEach(sab => {
+      const receita = RECEITAS[sab.id]; if (!receita) return;
+      receita.forEach(r => estoqueAjustar(r.ing, -(r.qtd / sabores.length) * q));
+    });
+  });
+}
+function estoqueBaixo(){
+  const d = estoqueDados();
+  return ESTOQUE_CATALOGO.filter(i => (d[i.id] ?? i.inicial) <= i.minimo);
+}
+function registrarVenda(venda){
+  Loja.casa(c => { c.vendas = [...(c.vendas || []), venda].slice(-500); });
+}
+function vendasHoje(){
+  const inicioHoje = new Date(); inicioHoje.setHours(0, 0, 0, 0);
+  const corte = inicioHoje.getTime();
+  const mesa = (Loja.casa().vendas || []).filter(v => v.quando >= corte).map(v => ({ ...v, canal: 'Mesa' }));
+  const site = Loja.ler().filter(o => !o.interno && o.criado >= corte).map(o => ({ itens: o.itens, total: o.total, canal: o.origem || 'Site', quando: o.criado }));
+  return [...mesa, ...site];
+}
+function analiseVendas(){
+  const vendas = vendasHoje();
+  const saborConta = {}, horaConta = {}, canalReceita = {};
+  vendas.forEach(v => {
+    canalReceita[v.canal] = (canalReceita[v.canal] || 0) + v.total;
+    horaConta[new Date(v.quando).getHours()] = (horaConta[new Date(v.quando).getHours()] || 0) + 1;
+    (v.itens || []).forEach(it => {
+      const label = it.label || it.nome || '';
+      const q = it.q || 1;
+      const sabores = saboresNoItem(label);
+      sabores.forEach(s => { saborConta[s.nome] = (saborConta[s.nome] || 0) + q / sabores.length; });
+    });
+  });
+  const top = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1])[0];
+  const saborTop = top(saborConta), horaTop = top(horaConta);
+  return {
+    receitaTotal: vendas.reduce((s, v) => s + v.total, 0),
+    saborTop: saborTop ? saborTop[0] : null,
+    horaTop: horaTop ? `${horaTop[0]}h-${Number(horaTop[0]) + 1}h` : null,
+    canalReceita
+  };
+}
+function imprimirTicket(o){
+  const itens = o.itens || [];
+  const porSetor = { '🔥 FORNO': [], '🥤 BALCÃO': [] };
+  itens.forEach(item => {
+    const label = typeof item === 'string' ? item : (item.label || item.nome || '');
+    const q = (typeof item === 'object' && item.q) || 1;
+    const info = (typeof item === 'object' && item.info) || '';
+    const setor = BEBIDAS.some(b => label.toLowerCase().includes(b.nome.toLowerCase())) ? '🥤 BALCÃO' : '🔥 FORNO';
+    porSetor[setor].push(`${q}x ${label}${info ? ' — ' + info : ''}`);
+  });
+  let html = `<h3>${esc(('Big Pizza Ilha Comprida'))}</h3><div>Pedido ${o.num || o.id || ''} · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>`;
+  Object.entries(porSetor).forEach(([setor, linhas]) => {
+    if (linhas.length) html += `<div class="setor">${setor}</div>` + linhas.map(l => `<div>${esc(l)}</div>`).join('');
+  });
+  document.getElementById('ticket-print').innerHTML = html;
+  window.print();
+}
+
 
 /* ===================== INTEGRAÇÃO COM O CARDÁPIO DO SITE (Loja) ===================== */
 // Mesma chave do site real (config.js do big_pizza/roda tem nome:"Big Pizza").
@@ -171,6 +297,7 @@ function cardPedidoOnline(o, acao){
     <div style="font-size:12px;color:#5B4636;line-height:1.6;margin-bottom:6px">${o.itens.map(i => `${i.q}x ${esc(i.nome)}`).join(' · ')}</div>
     <div style="font-size:11px;color:#A68B6E;margin-bottom:6px">${esc(origemOnline(o))} · R$ ${brl(o.total)}${o.online ? ' · pago pelo site' : ''}${o.origem ? ' · veio de: ' + esc(o.origem) : ''}</div>
     ${motoboyLinha}
+    <button data-act="imprimirloja" data-id="${o.num}" style="border:none;background:none;color:${ACCENT_INK};font-size:11px;font-weight:800;padding:2px 0;margin-bottom:${acao ? '8px' : '0'}">🖨️ Imprimir comanda</button>
     ${acao || ''}
   </div>`;
 }
@@ -255,6 +382,7 @@ function sendToKitchen(){
     notificado: true
   };
   const cartAtualizado = s.cart.map(i => (i.enviado ? i : { ...i, enviado: true }));
+  baixarEstoquePorItens(naoEnviados);
   setState({ orders: [novaOrdem, ...s.orders], cart: cartAtualizado, orderSeq: s.orderSeq + 1 });
 }
 
@@ -271,6 +399,7 @@ function fecharConta(){
   if (!s.formaPagamento || !s.cart.length) return;
   const subtotal = s.cart.reduce((t, i) => t + i.preco, 0);
   const total = subtotal + (s.gorjetaAtiva ? subtotal * 0.1 : 0);
+  registrarVenda({ quando: Date.now(), itens: s.cart.map(i => ({ label: i.label, preco: i.preco, q: 1 })), total, pagamento: s.formaPagamento });
   setState({ contaFechada: true, totalFechado: total, cart: [], orders: [] });
 }
 
@@ -303,7 +432,7 @@ function render(){
       <img src="${FOTO_BASE_BIGPIZZA}logo-topo.webp" style="width:26px;height:26px;object-fit:contain;border-radius:6px;background:#FFF" alt="Logo Big Pizza Ilha Comprida">
       <div style="color:#FFF;font-size:12px;font-weight:800;letter-spacing:.02em">BIG PIZZA ILHA COMPRIDA</div>
     </div>
-    <div style="flex:0 0 auto;padding:8px 10px 6px;background:var(--nogueira);display:flex;align-items:center;gap:5px">
+    <div class="nav-papeis" style="flex:0 0 auto;padding:8px 10px 6px;background:var(--nogueira);display:flex;align-items:center;gap:5px">
       ${viewBtn('garcom', '👤 Garçom', 'garcom')}
       ${viewBtn('pizzaiolo', '👨‍🍳 Cozinha', 'pizzaiolo')}
       ${viewBtn('caixa', '💰 Caixa', 'caixa')}
@@ -428,9 +557,12 @@ function render(){
 
   if (s.view === 'pizzaiolo'){
     html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
-      <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
-        <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">COZINHA</div>
-        <div style="color:#FFF;font-size:20px;font-weight:800">Fila de pedidos</div>
+      <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira);display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">COZINHA</div>
+          <div style="color:#FFF;font-size:20px;font-weight:800">Fila de pedidos</div>
+        </div>
+        <button data-act="modocozinha" style="background:rgba(255,255,255,.12);border:none;border-radius:10px;padding:8px 12px;color:#FFF;font-size:11px;font-weight:700">🖥️ Tela da cozinha</button>
       </div>
       <div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:10px">`;
     const pedOnlineCozinha = pedidosOnline();
@@ -457,6 +589,7 @@ function render(){
           <div style="font-size:11px;font-weight:700;color:${pronto ? 'var(--manjericao)' : 'var(--vermelho)'}">${pronto ? '✓ PRONTO' : 'PENDENTE'}</div>
         </div>
         <div style="font-size:12px;color:#5B4636;line-height:1.6;margin-bottom:10px">${esc(o.itens.join(' · '))}</div>
+        <button data-act="imprimirlocal" data-id="${o.id}" style="border:none;background:none;color:${ACCENT_INK};font-size:11px;font-weight:800;padding:2px 0;margin-bottom:8px">🖨️ Imprimir</button>
         <button data-act="marcarpronto" data-id="${o.id}" style="width:100%;padding:10px 0;border:none;border-radius:10px;background:${pronto ? '#E8F0E2' : 'var(--manjericao)'};color:${pronto ? 'var(--manjericao)' : '#FFF'};font-size:12px;font-weight:800">${pronto ? '✓ Pronto' : 'Marcar pronto ✓'}</button>
       </div>`;
     });
@@ -533,36 +666,70 @@ function render(){
     const prontos = s.orders.filter(o => o.status === 'pronto').length;
     const pedOnlineGestor = pedidosOnline();
     const faturamentoOnline = pedOnlineGestor.reduce((t, o) => t + o.total, 0);
+    const an = analiseVendas();
+    const estoqueAtual = estoqueDados();
+    const baixosEstoque = estoqueBaixo();
     html += `<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden">
       <div style="flex:0 0 auto;padding:16px 20px 12px;background:var(--nogueira)">
         <div style="color:#C9B9A4;font-size:11px;font-weight:600;letter-spacing:.04em">GESTOR</div>
         <div style="color:#FFF;font-size:20px;font-weight:800">Painel do dia</div>
       </div>
       <div class="scrollarea" style="flex:1 1 auto;padding:14px 20px;display:flex;flex-direction:column;gap:16px">
-        <div class="stats-grid">
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">VENDIDO HOJE</div>
-            <div style="font-size:18px;font-weight:800;color:#2B2016">R$ ${brl(cartTotal)}</div>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">📈 Analytics de hoje</div>
+          <div class="stats-grid">
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+              <div style="font-size:10px;font-weight:700;color:#A68B6E">RECEITA HOJE (MESA+SITE)</div>
+              <div style="font-size:18px;font-weight:800;color:#2B2016">R$ ${brl(an.receitaTotal)}</div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+              <div style="font-size:10px;font-weight:700;color:#A68B6E">SABOR MAIS VENDIDO</div>
+              <div style="font-size:15px;font-weight:800;color:#2B2016">${an.saborTop ? esc(an.saborTop) : '—'}</div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+              <div style="font-size:10px;font-weight:700;color:#A68B6E">HORÁRIO DE PICO</div>
+              <div style="font-size:15px;font-weight:800;color:#2B2016">${an.horaTop || '—'}</div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+              <div style="font-size:10px;font-weight:700;color:#A68B6E">NA FILA</div>
+              <div style="font-size:18px;font-weight:800;color:var(--vermelho)">${pendentes}</div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
+              <div style="font-size:10px;font-weight:700;color:var(--manjericao)">PRONTOS</div>
+              <div style="font-size:18px;font-weight:800;color:var(--manjericao)">${prontos}</div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid ${baixosEstoque.length ? 'var(--vermelho)' : ACCENT}">
+              <div style="font-size:10px;font-weight:700;color:#A68B6E">ESTOQUE BAIXO</div>
+              <div style="font-size:18px;font-weight:800;color:${baixosEstoque.length ? 'var(--vermelho)' : '#2B2016'}">${baixosEstoque.length}</div>
+            </div>
           </div>
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">ITENS VENDIDOS</div>
-            <div style="font-size:18px;font-weight:800;color:#2B2016">${s.cart.length}</div>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+            ${Object.keys(an.canalReceita).length ? Object.entries(an.canalReceita).sort((a, b) => b[1] - a[1]).map(([canal, valor]) => `<div style="display:flex;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid #EAE0D2">
+              <span style="font-size:12px;color:#2B2016;font-weight:600">${esc(canal)}</span>
+              <span style="font-size:12px;font-weight:800;color:#2B2016">R$ ${brl(valor)}</span>
+            </div>`).join('') : '<div style="color:#A68B6E;font-size:12px;text-align:center;padding:10px 0">Nenhuma venda registrada hoje ainda</div>'}
           </div>
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">NA FILA</div>
-            <div style="font-size:18px;font-weight:800;color:var(--vermelho)">${pendentes}</div>
+        </div>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#5B4636;margin-bottom:8px">📦 Estoque${baixosEstoque.length ? ` · <span style="color:var(--vermelho)">${baixosEstoque.length} item${baixosEstoque.length > 1 ? 's' : ''} baixo${baixosEstoque.length > 1 ? 's' : ''}</span>` : ''}</div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${ESTOQUE_CATALOGO.map(i => {
+              const qtd = estoqueAtual[i.id] ?? i.inicial;
+              const baixo = qtd <= i.minimo;
+              return `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:#FFF;border-radius:10px;border:1px solid ${baixo ? 'var(--vermelho)' : '#EAE0D2'}">
+                <span style="font-size:12px;color:#2B2016;font-weight:600">${esc(i.nome)}</span>
+                <span style="display:flex;align-items:center;gap:8px">
+                  <span style="font-size:12px;font-weight:800;color:${baixo ? 'var(--vermelho)' : '#2B2016'}">${qtd.toFixed(i.unidade === 'un' ? 0 : 2)} ${i.unidade}</span>
+                  <button data-act="estoquerepor" data-id="${i.id}" style="border:none;background:none;color:${ACCENT_INK};font-size:11px;font-weight:800;padding:2px 4px">+ Repor</button>
+                </span>
+              </div>`;
+            }).join('')}
           </div>
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid #EAE0D2">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">PRONTOS</div>
-            <div style="font-size:18px;font-weight:800;color:var(--manjericao)">${prontos}</div>
-          </div>
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid ${ACCENT}">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">PEDIDOS PELO SITE</div>
-            <div style="font-size:18px;font-weight:800;color:#2B2016">${pedOnlineGestor.length}</div>
-          </div>
-          <div style="padding:12px;border-radius:12px;background:#FFF;border:1.5px solid ${ACCENT}">
-            <div style="font-size:10px;font-weight:700;color:#A68B6E">FATURAMENTO DO SITE</div>
-            <div style="font-size:18px;font-weight:800;color:#2B2016">R$ ${brl(faturamentoOnline)}</div>
+        </div>
+        <div>
+          <div style="padding:10px 12px;background:#FFF;border:1.5px dashed ${ACCENT};border-radius:10px;font-size:10px;color:#A68B6E;display:flex;flex-wrap:wrap;gap:10px">
+            <span>🌐 Pedidos pelo site: <b style="color:#2B2016">${pedOnlineGestor.length}</b></span>
+            <span>Faturamento do site: <b style="color:#2B2016">R$ ${brl(faturamentoOnline)}</b></span>
           </div>
         </div>
         <div>
@@ -640,11 +807,29 @@ document.getElementById('app-shell').addEventListener('click', (ev) => {
     case 'pagamento': setState({ formaPagamento: id }); break;
     case 'fecharconta': fecharConta(); break;
     case 'novacomanda': novaComanda(); break;
-    case 'lojaavancar': Loja.mudar(Number(id), el.getAttribute('data-para')); render(); break;
+    case 'lojaavancar': {
+      const paraOnde = el.getAttribute('data-para');
+      if (paraOnde === 'preparo'){ const pOnline = Loja.achar(Number(id)); if (pOnline) baixarEstoquePorItens(pOnline.itens); }
+      Loja.mudar(Number(id), paraOnde); render(); break;
+    }
     case 'lojamotoboy': {
       const atual = Loja.achar(Number(id));
       const nome = prompt('Nome do motoboy para este pedido:', (atual && atual.motoboy) || '');
       if (nome !== null) { Loja.editar(Number(id), (o) => { o.motoboy = nome.trim(); }); render(); }
+      break;
+    }
+    case 'imprimirloja': { const oLoja = Loja.achar(Number(id)); if (oLoja) imprimirTicket(oLoja); break; }
+    case 'imprimirlocal': { const oLocal = state.orders.find(x => x.id === Number(id)); if (oLocal) imprimirTicket({ num: oLocal.id, itens: oLocal.itens }); break; }
+    case 'modocozinha': {
+      document.body.classList.toggle('modo-cozinha');
+      if (document.body.classList.contains('modo-cozinha') && document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch(() => {}); }
+      break;
+    }
+    case 'estoquerepor': {
+      const itemEstoque = ESTOQUE_CATALOGO.find(x => x.id === id);
+      const qtdTexto = prompt(`Quanto repor de ${itemEstoque.nome} (${itemEstoque.unidade})?`, '1');
+      const n = parseFloat((qtdTexto || '').replace(',', '.'));
+      if (!isNaN(n) && n > 0) { estoqueAjustar(id, n); render(); }
       break;
     }
   }
@@ -653,6 +838,11 @@ document.getElementById('app-shell').addEventListener('click', (ev) => {
 // Mantém as telas em sincronia quando um pedido muda pelo site (ou por outra
 // aba/papel aberto neste mesmo navegador): loja.js dispara "loja" sempre que grava.
 addEventListener('loja', render);
+
+if (new URLSearchParams(location.search).get('modo') === 'cozinha'){
+  state.view = 'pizzaiolo';
+  document.body.classList.add('modo-cozinha');
+}
 
 render();
 </script>
